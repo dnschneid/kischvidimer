@@ -195,21 +195,33 @@ class SExp(Comparable):
       self._atoms = data._atoms
       self._has_type = data._has_type
       return
-    self._sexp = data or []
-    self._subs = {}
-    self._atoms = {}
-    for item in self._sexp:
+    self._sexp = data = data or []
+    self._subs = subs = {}
+    self._atoms = atoms = {}
+    repeated = False
+    for item in data:
       if isinstance(item, SExp):
-        self._subs.setdefault(item.type, []).append(item)
+        typ = item.type
+        same = subs.get(typ)
+        if same is None:
+          subs[typ] = [item]
+        else:
+          same.append(item)
+          repeated = True
       elif isinstance(item, Atom):
-        self._atoms[item] = self._atoms.get(item, 0) + 1
-    self._has_type = self._sexp and isinstance(self._sexp[0], Atom)
-    # Assert that UNIQUE is accurate
+        atoms[item] = atoms.get(item, 0) + 1
+    self._has_type = data and isinstance(data[0], Atom)
+    if repeated:
+      self._assert_unique()
+
+  def _assert_unique(self):
+    """Asserts that UNIQUE is accurate for repeated subexpressions."""
     for atm, items in self._subs.items():
+      if len(items) == 1:
+        continue
       unique = items[0].unique
-      if unique is True:
-        assert len(items) == 1, f"duplicate {atm} entries"
-      elif unique:
+      assert unique is not True, f"duplicate {atm} entries"
+      if unique:
         index = items[0].LITERAL_MAP.get(unique, unique)
         assert isinstance(index, int), "bad UNIQUE definition"
         nunique_values = len({item._sexp[index] for item in items})
