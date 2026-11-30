@@ -171,7 +171,7 @@ class SExp(Comparable):
 
   @staticmethod
   def get_class(atm, default=None):
-    ret = getattr(handler, "_handlers", {}).get(Atom(atm), default)
+    ret = getattr(handler, "_handlers", {}).get(atm, default)
     assert ret, f"no handler defined for '{atm}' and no default specified"
     return ret
 
@@ -229,11 +229,14 @@ class SExp(Comparable):
 
   def __getitem__(self, index_or_atom):
     if isinstance(index_or_atom, int):
-      return self.data[int(index_or_atom)]
-    return self._subs[Atom(index_or_atom)]
+      if index_or_atom >= 0 and self._has_type:
+        # data[i], without copying data
+        return self._sexp[index_or_atom + 1]
+      return self.data[index_or_atom]
+    return self._subs[index_or_atom]
 
   def __contains__(self, atm):
-    return Atom(atm) in self._subs or Atom(atm) in self._atoms
+    return atm in self._subs or atm in self._atoms
 
   def __eq__(self, other):
     return isinstance(other, SExp) and self._sexp == other._sexp
@@ -541,9 +544,9 @@ class SExp(Comparable):
             yield ((i, entry),) + tuples
 
   def get(self, atm, default_data=None, default=None):
-    atm = Atom(atm)
     if atm in self._subs:
       return self._subs[atm][0]
+    atm = Atom(atm)
     if atm in self._atoms:
       return atm
     if default_data is not None:
@@ -553,7 +556,7 @@ class SExp(Comparable):
     return default
 
   def getsubs(self, atm):
-    return self._subs.get(Atom(atm), [])
+    return self._subs.get(atm, [])
 
   def add(self, item, i=None):
     i = i or len(self._sexp)
