@@ -26,6 +26,7 @@ optimized to use regexes where possible.
 import gc
 import re
 import sys
+from contextlib import contextmanager
 from copy import deepcopy
 from decimal import Decimal
 
@@ -599,20 +600,37 @@ class SExp(Comparable):
 
 
 def parse(data, parent=None):
-  gc_enabled = gc.isenabled()
-  gc.disable()
-  try:
-    items = _parse(data)
-  finally:
-    if gc_enabled:
-      gc.enable()
+  """Returns an SExp holding the top-level items in data."""
+  with _gc_off():
+    items = _parse(data, lists=False)
   ret = SExp.init(items)
   ret.reparent(parent)
   return ret
 
 
-def _parse(data):
-  """Returns the list of top-level items in data."""
+def parse_lists(data):
+  """Returns the top-level items in data as plain lists, of atoms, numbers,
+  strings and lists: no SExps, so no handlers or parents, and several times
+  faster than parse(). dump() writes them back."""
+  with _gc_off():
+    return _parse(data, lists=True)
+
+
+@contextmanager
+def _gc_off():
+  """Turns off the garbage collector, which would scan a new tree over and
+  over without finding garbage."""
+  gc_enabled = gc.isenabled()
+  gc.disable()
+  try:
+    yield
+  finally:
+    if gc_enabled:
+      gc.enable()
+
+
+def _parse(data, lists):
+  """Returns the list of top-level items in data, as SExps or plain lists."""
   handlers = getattr(handler, "_handlers", {})
   # Atoms, numbers and strings repeat a lot: share one object for each
   leaves = {}
@@ -634,10 +652,12 @@ def _parse(data):
           items = stack.pop()
         except IndexError:
           raise _error(data) from None
-        cls = SExp
-        if node and isinstance(node[0], Atom):
-          cls = handlers.get(node[0], SExp)
-        items.append(cls(node))
+        if not lists:
+          cls = SExp
+          if node and isinstance(node[0], Atom):
+            cls = handlers.get(node[0], SExp)
+          node = cls(node)
+        items.append(node)
       else:
         leaf = leaves.get(tok)
         if leaf is None:
