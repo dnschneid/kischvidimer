@@ -47,6 +47,7 @@ INT_DEC_ATOM_RE = re.compile(
   re.VERBOSE | re.ASCII,
 )
 LITERAL_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+PAREN_RE = re.compile(r"[()]|" + LITERAL_RE.pattern)
 WHITESPACE_PLUS_PARENS = whitespace + "()"
 BACKSLASH_RE = re.compile(r"\\.")
 
@@ -609,7 +610,11 @@ def _parse(data):
       if c == "(":
         stack.append([])
       elif c == ")":
-        stack[-2].append(SExp.init(stack.pop()))
+        try:
+          parent = stack[-2]
+        except IndexError:
+          raise ParseError(f"unmatched ) at offset {i}") from None
+        parent.append(SExp.init(stack.pop()))
       i += 1
     elif c == '"':
       literal = LITERAL_RE.match(data, i)
@@ -633,7 +638,20 @@ def _parse(data):
         stack[-1].append(int(a[0]))
       else:
         stack[-1].append(Atom(a[2]))
+  if len(stack) > 1:
+    raise ParseError(f"unclosed ( at offset {_unclosed(data)}")
   return stack[-1]
+
+
+def _unclosed(data):
+  """Returns the offset of the innermost ( in data that isn't closed."""
+  opened = []
+  for m in PAREN_RE.finditer(data):
+    if m[0] == "(":
+      opened.append(m.start())
+    elif m[0] == ")":
+      opened.pop()
+  return opened[-1]
 
 
 def dump(data):
