@@ -635,7 +635,8 @@ def _parse(data):
       if a[1]:
         stack[-1].append(Decimal(a[0] + a[1]))
       elif a[0]:
-        stack[-1].append(int(a[0]))
+        # int drops the sign of -0; Decimal keeps it
+        stack[-1].append(int(a[0]) if a[0] != "-0" else Decimal(a[0]))
       else:
         stack[-1].append(Atom(a[2]))
   if len(stack) > 1:
@@ -692,6 +693,9 @@ def dump(data):
       elif not isinstance(data, (int, Decimal)):
         txt = txt.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
         txt = f'"{txt}"'
+      elif "E" in txt:
+        # str() writes a small Decimal with an exponent: 0.0000001 as 1E-7
+        txt = format(data, "f")
       if in_xy or len(out[-1]) < consecutive_token_wrap_threshold:
         if out[-1].endswith("("):
           out[-1] += txt
