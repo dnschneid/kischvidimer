@@ -18,8 +18,9 @@ Based on https://gist.github.com/pib/240957
 
 Atoms are output using an atom class rather than a single-element tuple.
 
-Support for single quote has been removed, "float" and "int" have replaced eval,
-and the code has been optimized to use regexes where possible.
+Support for single quote has been removed (it's an ordinary character in words,
+as in KiCad), "float" and "int" have replaced eval, and the code has been
+optimized to use regexes where possible.
 """
 
 import gc
@@ -40,9 +41,10 @@ INT_DEC_ATOM_RE = re.compile(
       )
       (?=[)\s]|$)             # but if there are more characters, it's an atom
     |
-      ([^()"'\s]+)            # Group 2: Atom (when groups 0 and 1 are empty)
+      ([^()"\s]+)             # Group 2: Atom (when groups 0 and 1 are empty)
     """,
-  re.VERBOSE,
+  # Whitespace is string.whitespace, as in WHITESPACE_PLUS_PARENS
+  re.VERBOSE | re.ASCII,
 )
 LITERAL_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
 WHITESPACE_PLUS_PARENS = whitespace + "()"
@@ -53,7 +55,11 @@ def backslash_sub(x):
   return x[0][1] if x[0][1] != "n" else "\n"
 
 
-class BadStringError(Exception):
+class ParseError(Exception):
+  pass
+
+
+class BadStringError(ParseError):
   pass
 
 
@@ -606,7 +612,10 @@ def _parse(data):
         stack[-2].append(SExp.init(stack.pop()))
       i += 1
     elif c == '"':
-      literal = LITERAL_RE.match(data, i).group()
+      literal = LITERAL_RE.match(data, i)
+      if literal is None:
+        raise ParseError(f"unterminated string at offset {i}")
+      literal = literal.group()
       if "\n" in literal:
         literal = literal.partition("\n")[0] + " <--should be \\n"
         raise BadStringError(
