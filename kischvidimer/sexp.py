@@ -582,6 +582,18 @@ class SExp(Comparable):
 def parse(data, parent=None):
   gc_enabled = gc.isenabled()
   gc.disable()
+  try:
+    items = _parse(data)
+  finally:
+    if gc_enabled:
+      gc.enable()
+  ret = SExp.init(items)
+  ret.reparent(parent)
+  return ret
+
+
+def _parse(data):
+  """Returns the list of top-level items in data."""
   stack = [[]]
   i = 0
   len_data = len(data)
@@ -612,11 +624,7 @@ def parse(data, parent=None):
         stack[-1].append(int(a[0]))
       else:
         stack[-1].append(Atom(a[2]))
-  if gc_enabled:
-    gc.enable()
-  ret = SExp.init(stack[-1])
-  ret.reparent(parent)
-  return ret
+  return stack[-1]
 
 
 def dump(data):
