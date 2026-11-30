@@ -44,6 +44,8 @@ TOKEN_RE = re.compile(
 )
 NUMBER_RE = re.compile(r"[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 LITERAL_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+# KiCad skips a line whose first character but whitespace is #
+COMMENT_RE = re.compile(r"^[ \t\r]*#.*", re.MULTILINE)
 BACKSLASH_RE = re.compile(r"\\.")
 # Tokenizing this much at a time (up to a newline, which no token spans)
 # keeps a large file from having all its tokens in memory at once
@@ -629,7 +631,7 @@ def _gc_off():
       gc.enable()
 
 
-def _parse(data, lists):
+def _parse(data, lists, uncommented=False):
   """Returns the list of top-level items in data, as SExps or plain lists."""
   handlers = getattr(handler, "_handlers", {})
   # Atoms, numbers and strings repeat a lot: share one object for each
@@ -663,6 +665,11 @@ def _parse(data, lists):
         if leaf is None:
           if tok == '"':
             raise _error(data)
+          if tok[0] == "#" and not uncommented:
+            # This word may start a comment line. They're rare, so only now
+            # blank them all (keeping offsets) and start over.
+            data = COMMENT_RE.sub(lambda m: " " * len(m[0]), data)
+            return _parse(data, lists, uncommented=True)
           leaf = leaves[tok] = _leaf(tok)
         items.append(leaf)
     start = end
