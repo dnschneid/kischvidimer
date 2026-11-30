@@ -28,28 +28,25 @@ import re
 import sys
 from copy import deepcopy
 from decimal import Decimal
-from string import whitespace
 
 from .diff import Comparable, Diff, FakeDiff, Param, TargetDict, difflists
 
-INT_DEC_ATOM_RE = re.compile(
+TOKEN_RE = re.compile(
   r"""
-      ([+-]?[0-9]+)           # Group 0: Integer portion
-      (                       # Group 1: Decimal portion
-        (?:\.[0-9]+)?         # fractional
-        (?:[eE][+-]?[0-9]+)?  # exponent
-      )
-      (?=[)\s]|$)             # but if there are more characters, it's an atom
-    |
-      ([^()"\s]+)             # Group 2: Atom (when groups 0 and 1 are empty)
+      [()]                    # A parenthesis
+    | "(?:[^"\\\n]|\\.)*"     # A string, which can't span lines
+    | [^()"\s]+               # A word: an atom or a number
+    | "                       # An unterminated string
     """,
-  # Whitespace is string.whitespace, as in WHITESPACE_PLUS_PARENS
+  # Whitespace is string.whitespace
   re.VERBOSE | re.ASCII,
 )
+NUMBER_RE = re.compile(r"[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 LITERAL_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
-PAREN_RE = re.compile(r"[()]|" + LITERAL_RE.pattern)
-WHITESPACE_PLUS_PARENS = whitespace + "()"
 BACKSLASH_RE = re.compile(r"\\.")
+# Tokenizing this much at a time (up to a newline, which no token spans)
+# keeps a large file from having all its tokens in memory at once
+CHUNK = 1 << 16
 
 
 def backslash_sub(x):
@@ -601,58 +598,77 @@ def parse(data, parent=None):
 
 def _parse(data):
   """Returns the list of top-level items in data."""
-  stack = [[]]
-  i = 0
-  len_data = len(data)
-  while i < len_data:
-    c = data[i]
-    if c in WHITESPACE_PLUS_PARENS:
-      if c == "(":
-        stack.append([])
-      elif c == ")":
+  handlers = getattr(handler, "_handlers", {})
+  # Atoms, numbers and strings repeat a lot: share one object for each
+  leaves = {}
+  stack = []
+  items = []
+  findall = TOKEN_RE.findall
+  start = 0
+  while start < len(data):
+    end = data.find("\n", start + CHUNK)
+    if end < 0:
+      end = len(data)
+    for tok in findall(data, start, end):
+      if tok == "(":
+        stack.append(items)
+        items = []
+      elif tok == ")":
+        node = items
         try:
-          parent = stack[-2]
+          items = stack.pop()
         except IndexError:
-          raise ParseError(f"unmatched ) at offset {i}") from None
-        parent.append(SExp.init(stack.pop()))
-      i += 1
-    elif c == '"':
-      literal = LITERAL_RE.match(data, i)
-      if literal is None:
-        raise ParseError(f"unterminated string at offset {i}")
-      literal = literal.group()
-      if "\n" in literal:
-        literal = literal.partition("\n")[0] + " <--should be \\n"
-        raise BadStringError(
-          f"unescaped newline in string literal at offset {i}: {literal}"
-        )
-      i += len(literal)
-      stack[-1].append(BACKSLASH_RE.sub(backslash_sub, literal[1:-1]))
-    else:
-      a = INT_DEC_ATOM_RE.match(data, i)
-      i = a.end()
-      a = a.groups()
-      if a[1]:
-        stack[-1].append(Decimal(a[0] + a[1]))
-      elif a[0]:
-        # int drops the sign of -0; Decimal keeps it
-        stack[-1].append(int(a[0]) if a[0] != "-0" else Decimal(a[0]))
+          raise _error(data) from None
+        cls = SExp
+        if node and isinstance(node[0], Atom):
+          cls = handlers.get(node[0], SExp)
+        items.append(cls(node))
       else:
-        stack[-1].append(Atom(a[2]))
-  if len(stack) > 1:
-    raise ParseError(f"unclosed ( at offset {_unclosed(data)}")
-  return stack[-1]
+        leaf = leaves.get(tok)
+        if leaf is None:
+          if tok == '"':
+            raise _error(data)
+          leaf = leaves[tok] = _leaf(tok)
+        items.append(leaf)
+    start = end
+  if stack:
+    raise _error(data)
+  return items
 
 
-def _unclosed(data):
-  """Returns the offset of the innermost ( in data that isn't closed."""
+def _leaf(tok):
+  """Returns the string, number or atom a token spells."""
+  if tok[0] == '"':
+    return BACKSLASH_RE.sub(backslash_sub, tok[1:-1])
+  number = NUMBER_RE.fullmatch(tok)
+  if number is None:
+    return Atom(tok)
+  # int drops the sign of -0; Decimal keeps it
+  if number[1] or number[2] or tok == "-0":
+    return Decimal(tok)
+  return int(tok)
+
+
+def _error(data):
+  """Returns a ParseError for the first thing in data that doesn't parse."""
   opened = []
-  for m in PAREN_RE.finditer(data):
+  for m in TOKEN_RE.finditer(data):
     if m[0] == "(":
       opened.append(m.start())
     elif m[0] == ")":
+      if not opened:
+        return ParseError(f"unmatched ) at offset {m.start()}")
       opened.pop()
-  return opened[-1]
+    elif m[0] == '"':
+      literal = LITERAL_RE.match(data, m.start())
+      if literal is None:
+        return ParseError(f"unterminated string at offset {m.start()}")
+      literal = literal[0].partition("\n")[0] + " <--should be \\n"
+      return BadStringError(
+        f"unescaped newline in string literal at offset {m.start()}: {literal}"
+      )
+  # The innermost ( left open is the list that lost its )
+  return ParseError(f"unclosed ( at offset {opened[-1]}")
 
 
 def dump(data):
