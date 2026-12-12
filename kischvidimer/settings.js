@@ -107,8 +107,18 @@ export function init(setTheme) {
   });
 }
 
+// Storage is unavailable in some contexts (a sandboxed iframe without
+// allow-same-origin, or storage disabled in the browser), where even reading
+// window.localStorage throws. Settings then last only as long as the page.
+let fallback = {};
+
 export function get(name, defaultValue) {
-  let stored = window.localStorage.getItem(name);
+  let stored = null;
+  try {
+    stored = window.localStorage.getItem(name);
+  } catch (e) {
+    stored = Object.hasOwn(fallback, name) ? fallback[name] : null;
+  }
   if (!stored || stored === "null") {
     return defaultValue;
   }
@@ -116,5 +126,9 @@ export function get(name, defaultValue) {
 }
 
 export function set(name, value) {
-  window.localStorage.setItem(name, value);
+  try {
+    window.localStorage.setItem(name, value);
+  } catch (e) {
+    fallback[name] = String(value);
+  }
 }

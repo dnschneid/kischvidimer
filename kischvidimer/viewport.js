@@ -44,7 +44,10 @@ export function init() {
   }
 
   window.addEventListener("resize", function () {
-    pz.resize();
+    if (pz) {
+      // null until the first page is shown
+      pz.resize();
+    }
   });
 
   document.getElementById("zoomcontrolout").addEventListener("click", zoomOut);
